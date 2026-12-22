@@ -1,0 +1,381 @@
+openapi: 3.0.3
+info:
+  title: Booking API — бронирование и отмена
+  description: >-
+    Создание брони с оплатой (ФТ2), статус брони, отмена (ФТ3). Bearer JWT;
+    повтор POST защищён Idempotency-Key; вместо номера карты передаётся
+    платёжный токен.
+  version: 1.0.0
+servers:
+  - url: https://api.example.com
+tags:
+  - name: bookings
+    description: Бронирование номеров
+security:
+  - BearerAuth: []
+paths:
+  /v1/bookings:
+    post:
+      tags: [bookings]
+      summary: Создание брони с оплатой
+      description: >-
+        Резерв номера (с учётом овербукинга), оплата, подтверждение. 201 —
+        подтверждена; 202 — платёж в обработке (PENDING); 402 — платёж отклонён;
+        409 — номеров нет.
+      operationId: create-booking
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+            example:
+              hotelId: 3f1b6c1e-7a52-4d0e-9a21-5c0e4b6a1d11
+              roomId: 9d2c4a77-1b0f-4c55-8b0e-2a6f0e7f9c01
+              checkIn: '2026-12-20'
+              checkOut: '2026-12-25'
+              guests: 2
+              rooms: 1
+              guest:
+                name: Иван Петров
+                email: ivan.petrov@example.com
+                phone: '+79001234567'
+              payment:
+                token: tok_1Nq8x2A9bC
+      responses:
+        '201':
+          description: Created — бронь подтверждена, оплата прошла
+          headers:
+            Location:
+              description: Адрес созданной брони
+              schema:
+                type: string
+                example: /v1/bookings/b7f3a1e2-5c4d-4a8e-9f10-2d3c4b5a6e70
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                bookingId: b7f3a1e2-5c4d-4a8e-9f10-2d3c4b5a6e70
+                status: CONFIRMED
+                hotelId: 3f1b6c1e-7a52-4d0e-9a21-5c0e4b6a1d11
+                roomId: 9d2c4a77-1b0f-4c55-8b0e-2a6f0e7f9c01
+                checkIn: '2026-12-20'
+                checkOut: '2026-12-25'
+                guests: 2
+                rooms: 1
+                guest:
+                  name: Иван Петров
+                  email: ivan.petrov@example.com
+                  phone: '+79001234567'
+                totalAmount: 27000.0
+                currency: RUB
+                createdAt: '2026-12-21T10:15:30Z'
+                updatedAt: '2026-12-21T10:15:32Z'
+        '202':
+          description: Accepted — платёж в обработке, бронь в статусе PENDING
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/bookings/{bookingId}:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    get:
+      tags: [bookings]
+      summary: Получение брони и её статуса
+      description: Бронь и её статус (владелец брони или администратор отеля).
+      operationId: get-booking
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/bookings/{bookingId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [bookings]
+      summary: Отмена брони
+      description: >-
+        Отмена подтверждённой брони: номер возвращается в продажу,
+        возврат денег по условиям отмены.
+      operationId: cancel-booking
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelBookingRequest'
+            example:
+              reason: Изменились планы
+      responses:
+        '200':
+          description: OK — бронь отменена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelBookingResponse'
+              example:
+                bookingId: b7f3a1e2-5c4d-4a8e-9f10-2d3c4b5a6e70
+                status: CANCELLED
+                cancelledAt: '2026-12-22T08:00:00Z'
+                refund:
+                  amount: 27000.0
+                  currency: RUB
+                  status: PENDING
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Identity Provider (OIDC). Проверяется на API Gateway.
+  parameters:
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      description: ID брони
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Уникальный ключ попытки (UUID), создаётся клиентом; повтор с тем же
+        ключом возвращает прежний результат
+      schema:
+        type: string
+        maxLength: 64
+        example: 6f1d2c9a-3b7e-4a50-8c11-9e4f7a2b1c33
+  responses:
+    PaymentRequired:
+      description: Payment Required — платёж отклонён, резерв снят, бронь FAILED
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Not Found — не найдено
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: >-
+        Conflict — номеров нет даже с учётом овербукинга (409) или отмена
+        невозможна в текущем статусе
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    UnprocessableEntity:
+      description: >-
+        Unprocessable Entity — нарушены бизнес-правила или Idempotency-Key
+        использован с другим телом
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Error:
+      description: >-
+        Ошибка в формате RFC 7807: 400 — валидация, 401 — не аутентифицирован,
+        403 — нет прав, 404 — не найдено, 429 — лимит запросов,
+        5xx — сбой или недоступность
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+  schemas:
+    CreateBookingRequest:
+      type: object
+      description: Запрос на создание брони с оплатой
+      properties:
+        hotelId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+          description: Дата выезда (ночь выезда не считается)
+        guests:
+          type: integer
+          minimum: 1
+        rooms:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Количество номеров
+        guest:
+          $ref: '#/components/schemas/Guest'
+        payment:
+          $ref: '#/components/schemas/PaymentInfo'
+      required: [hotelId, roomId, checkIn, checkOut, guests, guest, payment]
+    Guest:
+      type: object
+      description: Данные гостя
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+      required: [name, email]
+    PaymentInfo:
+      type: object
+      description: Платёжные данные (без номера карты)
+      properties:
+        token:
+          type: string
+          description: Платёжный токен, полученный от платёжного провайдера (PSP) в форме или SDK провайдера
+      required: [token]
+    BookingStatus:
+      type: string
+      description: >-
+        PENDING — оплата в обработке; CONFIRMED — подтверждена;
+        CANCELLED — отменена; FAILED — не состоялась
+      enum: [PENDING, CONFIRMED, CANCELLED, FAILED]
+    Booking:
+      type: object
+      description: Бронь
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        hotelId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+        guests:
+          type: integer
+        rooms:
+          type: integer
+        guest:
+          $ref: '#/components/schemas/Guest'
+        totalAmount:
+          type: number
+          multipleOf: 0.01
+        currency:
+          type: string
+          example: RUB
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelReason:
+          type: string
+          nullable: true
+      required:
+        - bookingId
+        - status
+        - hotelId
+        - roomId
+        - checkIn
+        - checkOut
+        - totalAmount
+        - currency
+        - createdAt
+        - updatedAt
+    CancelBookingRequest:
+      type: object
+      description: Запрос на отмену брони
+      properties:
+        reason:
+          type: string
+          maxLength: 255
+    CancelBookingResponse:
+      type: object
+      description: Результат отмены брони
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [CANCELLED]
+        cancelledAt:
+          type: string
+          format: date-time
+        refund:
+          $ref: '#/components/schemas/Refund'
+      required: [bookingId, status, cancelledAt]
+    Refund:
+      type: object
+      description: Возврат средств по условиям отмены
+      properties:
+        amount:
+          type: number
+          multipleOf: 0.01
+        currency:
+          type: string
+          example: RUB
+        status:
+          type: string
+          enum: [PENDING, SUCCEEDED, NOT_APPLICABLE]
+      required: [amount, currency, status]
+    ProblemDetails:
+      type: object
+      description: Ошибка в формате RFC 7807
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        traceId:
+          type: string
+      required: [title, status]

@@ -1,0 +1,119 @@
+openapi: 3.0.3
+info:
+  title: Payment Webhook API — входящие уведомления платёжного провайдера
+  description: >-
+    Вебхук платёжного провайдера: итог платежа или возврата. Подпись
+    HMAC-SHA256, идемпотентность по eventId.
+  version: 1.0.0
+servers:
+  - url: https://api.example.com
+tags:
+  - name: webhooks
+    description: События платёжного провайдера
+security:
+  - PspSignature: []
+paths:
+  /internal/payments/webhook:
+    post:
+      tags: [webhooks]
+      summary: Приём события от платёжного провайдера
+      description: >-
+        Принять событие провайдера; повторная доставка того же eventId
+        возвращает 200 без повторной обработки.
+      operationId: post-payment-webhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PspEvent'
+            example:
+              eventId: evt_1Nq8x2A9bC
+              type: payment.succeeded
+              occurredAt: '2026-12-21T10:15:31Z'
+              data:
+                pspPaymentId: pay_8d7f3c
+                bookingId: b7f3a1e2-5c4d-4a8e-9f10-2d3c4b5a6e70
+                amount: 27000.0
+                currency: RUB
+      responses:
+        '200':
+          description: OK — событие принято (в том числе повторная доставка уже обработанного события)
+        '401':
+          description: Unauthorized — подпись отсутствует или неверна
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    PspSignature:
+      type: apiKey
+      in: header
+      name: X-PSP-Signature
+      description: >-
+        Подпись HMAC-SHA256 (hex) от «сырого» тела запроса с общим секретом,
+        согласованным с провайдером. Запросы с неверной подписью отклоняются с кодом 401.
+  schemas:
+    PspEvent:
+      type: object
+      description: Событие платёжного провайдера
+      properties:
+        eventId:
+          type: string
+          description: Уникальный идентификатор события у провайдера (используется для дедупликации)
+        type:
+          type: string
+          enum: [payment.succeeded, payment.failed, refund.succeeded, refund.failed]
+        occurredAt:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/PspEventData'
+      required: [eventId, type, occurredAt, data]
+    PspEventData:
+      type: object
+      description: Данные платежа или возврата
+      properties:
+        pspPaymentId:
+          type: string
+        pspRefundId:
+          type: string
+        bookingId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          multipleOf: 0.01
+        currency:
+          type: string
+          example: RUB
+        failureCode:
+          type: string
+      required: [pspPaymentId, amount, currency]
+    ProblemDetails:
+      type: object
+      description: Ошибка в формате RFC 7807
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+      required: [title, status]
+  responses:
+    Error:
+      description: >-
+        Ошибка в формате RFC 7807: 400 — валидация, 401 — не аутентифицирован,
+        403 — нет прав, 404 — не найдено, 429 — лимит запросов,
+        5xx — сбой или недоступность
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'

@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: Catalog API — каталог отелей и номеров
+  description: >-
+    Просмотр информации об отелях и номерах (ФТ1). Авторизация необязательна,
+    ответы кэшируются.
+  version: 1.0.0
+servers:
+  - url: https://api.example.com
+tags:
+  - name: hotels
+    description: Информация об отелях
+  - name: rooms
+    description: Информация о номерах
+security:
+  - {}
+  - BearerAuth: []
+paths:
+  /v1/hotels/{hotelId}:
+    parameters:
+      - $ref: '#/components/parameters/HotelId'
+    get:
+      tags: [hotels]
+      summary: Получение информации об отеле
+      description: Карточка отеля со списком типов номеров.
+      operationId: get-hotel
+      responses:
+        '200':
+          description: OK
+          headers:
+            Cache-Control:
+              description: Политика кэширования ответа
+              schema:
+                type: string
+                example: 'public, max-age=300'
+            ETag:
+              description: Версия ресурса для условных запросов
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hotel'
+              example:
+                id: 3f1b6c1e-7a52-4d0e-9a21-5c0e4b6a1d11
+                name: Hotel Neva
+                description: Отель в центре города, 5 минут до набережной.
+                address: ул. Садовая, 10
+                city: Санкт-Петербург
+                country: RU
+                starRating: 4
+                checkInTime: '14:00'
+                checkOutTime: '12:00'
+                photos:
+                  - url: https://cdn.example.com/hotels/3f1b/1.jpg
+                    sortOrder: 1
+                rooms:
+                  - id: 9d2c4a77-1b0f-4c55-8b0e-2a6f0e7f9c01
+                    name: Стандарт двухместный
+                    maxGuests: 2
+                    basePrice: 5400.0
+                    currency: RUB
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/hotels/{hotelId}/rooms/{roomId}:
+    parameters:
+      - $ref: '#/components/parameters/HotelId'
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      tags: [rooms]
+      summary: Получение информации о номере
+      description: Подробная информация о типе номера.
+      operationId: get-room
+      responses:
+        '200':
+          description: OK
+          headers:
+            Cache-Control:
+              description: Политика кэширования ответа
+              schema:
+                type: string
+                example: 'public, max-age=300'
+            ETag:
+              description: Версия ресурса для условных запросов
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Identity Provider (OIDC). Для просмотра каталога необязателен.
+  parameters:
+    HotelId:
+      name: hotelId
+      in: path
+      required: true
+      description: ID отеля
+      schema:
+        type: string
+        format: uuid
+    RoomId:
+      name: roomId
+      in: path
+      required: true
+      description: ID типа номера
+      schema:
+        type: string
+        format: uuid
+  responses:
+    NotFound:
+      description: Not Found — не найдено
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Error:
+      description: >-
+        Ошибка в формате RFC 7807: 400 — валидация, 401 — не аутентифицирован,
+        403 — нет прав, 404 — не найдено, 429 — лимит запросов,
+        5xx — сбой или недоступность
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+  schemas:
+    Hotel:
+      type: object
+      description: Карточка отеля
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        country:
+          type: string
+          example: RU
+        starRating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        checkInTime:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+        checkOutTime:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Photo'
+        rooms:
+          type: array
+          description: Типы номеров отеля (краткая информация)
+          items:
+            $ref: '#/components/schemas/RoomSummary'
+      required: [id, name, address, city, country, checkInTime, checkOutTime]
+    RoomSummary:
+      type: object
+      description: Краткая информация о типе номера
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        maxGuests:
+          type: integer
+          minimum: 1
+        basePrice:
+          type: number
+          multipleOf: 0.01
+        currency:
+          type: string
+          example: RUB
+      required: [id, name, maxGuests, basePrice, currency]
+    Room:
+      type: object
+      description: Подробная информация о типе номера
+      properties:
+        id:
+          type: string
+          format: uuid
+        hotelId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        maxGuests:
+          type: integer
+          minimum: 1
+        bedType:
+          type: string
+          example: double
+        areaM2:
+          type: number
+        basePrice:
+          type: number
+          multipleOf: 0.01
+        currency:
+          type: string
+          example: RUB
+        amenities:
+          type: array
+          items:
+            type: string
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Photo'
+      required: [id, hotelId, name, maxGuests, basePrice, currency]
+    Photo:
+      type: object
+      description: Фотография (раздаётся через CDN)
+      properties:
+        url:
+          type: string
+          format: uri
+        sortOrder:
+          type: integer
+      required: [url]
+    ProblemDetails:
+      type: object
+      description: Ошибка в формате RFC 7807
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.example.com/problems/not-found
+        title:
+          type: string
+          example: Not Found
+        status:
+          type: integer
+          example: 404
+        detail:
+          type: string
+        instance:
+          type: string
+        traceId:
+          type: string
+      required: [title, status]
